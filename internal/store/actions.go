@@ -26,25 +26,25 @@ func actionProjection(scope string) string {
  SELECT sequence, id, received_at, session_id, harness, source_session_id,
  source_timestamp, agent_id, parent_agent_id, turn_id, tool_call_id, tool_name, type,
  ` + projectionBodySQL + ` AS body,
- CASE WHEN harness IN ('omp','pi') THEN harness
+ CASE WHEN harness IN ('omp','pi','opencode') THEN harness
  WHEN type IN ('PreToolUse','PermissionRequest','PostToolUse') THEN 'codex_hook'
  ELSE 'codex_stream' END AS channel,
  sum(CASE WHEN type = 'turn.started' THEN 1 ELSE 0 END) OVER (
  PARTITION BY session_id, harness, source_session_id, agent_id ORDER BY sequence) AS turn_generation
  FROM events
- WHERE ((harness IN ('omp','pi') AND type IN ('tool_call','tool_execution_start','tool_result',
+ WHERE ((harness IN ('omp','pi','opencode') AND type IN ('tool_call','tool_execution_start','tool_result',
  'tool_execution_end','tool_execution_update','tool_approval_requested','tool_approval_resolved'))
  OR (harness = 'codex' AND type IN ('PreToolUse','PermissionRequest','PostToolUse',
  'item.started','item.completed','turn.started')))` + scope + `
 ), observations AS (
  SELECT *,
  CASE WHEN tool_call_id <> '' THEN tool_call_id
- WHEN channel IN ('omp','pi') AND json_type(body,'$.toolCallId') = 'text' THEN json_extract(body,'$.toolCallId')
+ WHEN channel IN ('omp','pi','opencode') AND json_type(body,'$.toolCallId') = 'text' THEN json_extract(body,'$.toolCallId')
  WHEN channel = 'codex_hook' AND json_type(body,'$.tool_use_id') = 'text' THEN json_extract(body,'$.tool_use_id')
  WHEN channel = 'codex_stream' AND json_type(body,'$.item.id') = 'text' THEN json_extract(body,'$.item.id')
  ELSE '' END AS call_id,
  CASE WHEN tool_name <> '' THEN tool_name
- WHEN channel IN ('omp','pi') AND json_type(body,'$.toolName') = 'text' THEN json_extract(body,'$.toolName')
+ WHEN channel IN ('omp','pi','opencode') AND json_type(body,'$.toolName') = 'text' THEN json_extract(body,'$.toolName')
  WHEN channel = 'codex_hook' AND json_type(body,'$.tool_name') = 'text' THEN json_extract(body,'$.tool_name')
  WHEN channel = 'codex_stream' AND json_type(body,'$.item.tool_name') = 'text' THEN json_extract(body,'$.item.tool_name')
  WHEN channel = 'codex_stream' AND json_type(body,'$.item.tool') = 'text' THEN json_extract(body,'$.item.tool')
@@ -84,7 +84,7 @@ func actionProjection(scope string) string {
  WHEN json_type(body,'$.tool_response.exit_code') = 'integer' THEN json_extract(body,'$.tool_response.exit_code')
  WHEN json_type(body,'$.tool_response.exitCode') = 'integer' THEN json_extract(body,'$.tool_response.exitCode')
  WHEN json_type(body,'$.item.exit_code') = 'integer' THEN json_extract(body,'$.item.exit_code') END AS exit_code,
- CASE WHEN channel = 'pi' AND json_type(body,'$.durationMs') IN ('integer','real') THEN json_extract(body,'$.durationMs')
+ CASE WHEN channel IN ('pi','opencode') AND json_type(body,'$.durationMs') IN ('integer','real') THEN json_extract(body,'$.durationMs')
  WHEN json_type(body,'$.details.wallTimeMs') IN ('integer','real') THEN json_extract(body,'$.details.wallTimeMs')
  WHEN json_type(body,'$.result.details.wallTimeMs') IN ('integer','real') THEN json_extract(body,'$.result.details.wallTimeMs') END AS duration_ms,
  CASE WHEN json_type(body,'$.approved') IN ('true','false') THEN json_extract(body,'$.approved') END AS approved

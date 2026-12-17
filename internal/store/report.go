@@ -110,7 +110,7 @@ const reportEventsSQL = `WITH native AS (
  CASE WHEN type = 'capture.ended' AND json_type(body,'$.exit_code') = 'integer'
  AND typeof(json_extract(body,'$.exit_code')) = 'integer' THEN json_extract(body,'$.exit_code') END,
  CASE WHEN type = 'capture.ended' AND json_type(body,'$.capture_error') = 'true' THEN 1 ELSE 0 END,
- CASE WHEN harness IN ('omp','pi') AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant'
+ CASE WHEN harness IN ('omp','pi','opencode') AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant'
  AND json_extract(body,'$.message.stopReason') = 'aborted' THEN 1 ELSE 0 END
  FROM native ORDER BY sequence`
 
@@ -221,7 +221,7 @@ func reportEventKind(harness, typ, item string) (string, bool) {
 	case "capture.started", "capture.ended", "capture.failed":
 		return typ, true
 	}
-	if harness == "omp" || harness == "pi" {
+	if harness == "omp" || harness == "pi" || harness == "opencode" {
 		switch typ {
 		case "session_start":
 			return "session.started", true

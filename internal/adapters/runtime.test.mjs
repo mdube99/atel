@@ -316,3 +316,201 @@ test('omp preserves subagent identity and keeps failed acknowledgements pending'
   f.emit('turn_end');
   assert.equal(readdirSync(pending).length, 1);
 });
+
+function openCodeFixture() {
+  let queued = [], wake, done = false, signal, handled = 0, handledWaiters = [];
+  const markHandled = () => {
+    handled++;
+    const waiters = handledWaiters;
+    handledWaiters = [];
+    for (const resolve of waiters) resolve();
+  };
+  const stream = {
+    subscribe(options) {
+      signal = options?.signal;
+      signal?.addEventListener('abort', () => { done = true; wake?.(); wake = undefined; }, { once: true });
+      return {
+        async *[Symbol.asyncIterator]() {
+          while (!done) {
+            if (queued.length === 0) {
+              await new Promise(resolve => { wake = resolve; });
+              continue;
+            }
+            const event = queued.shift();
+            yield event;
+            markHandled();
+          }
+        },
+      };
+    },
+    push(event) {
+      queued.push(event);
+      wake?.();
+      wake = undefined;
+    },
+    async handled(count) {
+      while (handled < count) await new Promise(resolve => handledWaiters.push(resolve));
+    },
+    get signal() { return signal; },
+  };
+  const handlers = { session: new Map(), tool: new Map() };
+  const disposed = [];
+  const context = {
+    location: { directory: '' },
+    session: {
+      async hook(name, callback) {
+        handlers.session.set(name, callback);
+        return { dispose() { disposed.push('session:' + name); } };
+      },
+    },
+    tool: {
+      async hook(name, callback) {
+        handlers.tool.set(name, callback);
+        return { dispose() { disposed.push('tool:' + name); } };
+      },
+    },
+    event: stream,
+  };
+  return { context, handlers, disposed, stream };
+}
+
+test('OpenCode plugin records prompts, tools, model usage and idle as Pi-shaped events', async () => {
+  const f = fixture('opencode');
+  f.run('attach', 'opencode');
+  const install = await load(join(f.cwd, '.opencode/plugins/atel.ts'));
+  const mock = openCodeFixture();
+  mock.context.location.directory = f.cwd;
+  const cleanup = await install.setup(mock.context);
+  assert.equal(typeof cleanup, 'function');
+
+  const source = 'opencode-session';
+  mock.stream.push({
+    type: 'session.created', created: 1000,
+    data: { sessionID: source, parentID: 'parent-session', location: { directory: f.cwd } },
+  });
+  await mock.stream.handled(1);
+  mock.handlers.session.get('prompt')({
+    sessionID: source, messageID: 'msg-user', prompt: { text: 'run ls' }, delivery: 'steer',
+  });
+  const args = { command: 'ls -la' };
+  const result = { output: { exitCode: 0, output: 'file.txt\n' }, content: [{ type: 'text', text: 'file.txt\n' }] };
+  mock.handlers.tool.get('execute.before')({
+    tool: 'bash', sessionID: source, agent: 'build', messageID: 'msg-a', id: 'call-1', input: args,
+  });
+  mock.handlers.tool.get('execute.after')({
+    tool: 'bash', sessionID: source, agent: 'build', messageID: 'msg-a', id: 'call-1',
+    input: args, status: 'completed', result,
+  });
+  mock.handlers.tool.get('execute.before')({
+    tool: 'read', sessionID: source, agent: 'build', messageID: 'msg-a', id: 'call-2', input: { path: 'missing' },
+  });
+  mock.handlers.tool.get('execute.after')({
+    tool: 'read', sessionID: source, agent: 'build', messageID: 'msg-a', id: 'call-2',
+    input: { path: 'missing' }, status: 'error', error: new Error('no such file'),
+  });
+  mock.stream.push({
+    type: 'session.step.started', created: 1500,
+    data: { sessionID: source, assistantMessageID: 'assistant-1', agent: 'build',
+      model: { id: 'deepseek-v4.1-flash', providerID: 'opencode-go', variant: 'default' }, started: 1400 },
+  });
+  await mock.stream.handled(2);
+  mock.stream.push({
+    type: 'session.step.ended', created: 2000,
+    data: { sessionID: source, assistantMessageID: 'assistant-1', finish: 'tool-calls', cost: 0.0012,
+      tokens: { input: 100, output: 20, reasoning: 4, cache: { read: 10, write: 0 } } },
+  });
+  await mock.stream.handled(3);
+  mock.stream.push({ type: 'session.idle', created: 2100, data: { sessionID: source } });
+  await mock.stream.handled(4);
+
+  await cleanup();
+  assert.equal(mock.stream.signal?.aborted, true);
+  assert.deepEqual(mock.disposed.sort(), ['session:prompt', 'tool:execute.after', 'tool:execute.before']);
+
+  const events = f.events();
+  assert.deepEqual(events.map(e => e.type), [
+    'session_start', 'message_end', 'tool_execution_start', 'tool_execution_end',
+    'tool_execution_start', 'tool_execution_end', 'message_end', 'turn_end',
+  ]);
+  assert.equal(events[0].harness, 'opencode');
+  assert.equal(events[0].source_session_id, source);
+  assert.equal(events[0].payload.session_start ?? events[0].payload.type, 'session_start');
+  assert.equal(events[0].payload.reason, 'created');
+  assert.equal(events[0].payload.parentSessionID, 'parent-session');
+  assert.equal(events[0].payload.toolCapture, 'full');
+  assert.equal(events[0].payload.capturePrompts, true);
+  assert.equal(events[0].payload.captureUsage, true);
+  assert.equal(events[1].payload.message.role, 'user');
+  assert.deepEqual(events[1].payload.message.content, [{ type: 'text', text: 'run ls' }]);
+  assert.equal(typeof events[1].payload.message.timestamp, 'number');
+  assert.deepEqual(events[2].payload, {
+    type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'bash', args,
+  });
+  assert.equal(events[3].payload.toolCallId, 'call-1');
+  assert.equal(events[3].payload.isError, false);
+  assert.deepEqual(events[3].payload.result, result);
+  assert.equal(typeof events[3].payload.durationMs, 'number');
+  assert.equal(events[4].payload.toolCallId, 'call-2');
+  assert.equal(events[5].payload.isError, true);
+  assert.deepEqual(events[5].payload.result, { name: 'Error', message: 'no such file' });
+  const assistant = events[6].payload.message;
+  assert.equal(assistant.role, 'assistant');
+  assert.equal(assistant.provider, 'opencode-go');
+  assert.equal(assistant.model, 'deepseek-v4.1-flash');
+  assert.equal(assistant.stopReason, 'toolUse');
+  assert.equal(assistant.timestamp, 2000);
+  assert.deepEqual(assistant.usage, {
+    input: 100, output: 20, cacheRead: 10, cacheWrite: 0, reasoning: 4, totalTokens: 130,
+    cost: { total: 0.0012 },
+  });
+  assert.deepEqual(events[7].payload, { type: 'turn_end' });
+
+  const [action] = JSON.parse(f.run('--json', 'actions', '--command', 'ls -la'));
+  assert.equal(action.harness, 'opencode');
+  assert.equal(action.state, 'result_observed');
+  assert.equal(action.tool_error, false);
+  const detail = JSON.parse(f.run('--json', 'action', '--input', '--output', action.id));
+  assert.deepEqual(detail.input, args);
+  assert.equal(detail.output.text, 'file.txt\n');
+  const sessionID = events[0].session_id;
+  const cost = JSON.parse(f.run('--json', 'cost', '--session', sessionID, '--details'));
+  assert.equal(cost.summary.known_tokens.input, '100');
+  assert.equal(cost.summary.known_tokens.output, '20');
+  assert.equal(cost.summary.known_tokens.cache_read, '10');
+  assert.equal(cost.summary.known_tokens.cache_write, '0');
+  assert.equal(cost.records[0].usage.reasoning, 4);
+});
+
+test('OpenCode plugin reports recorder failures to stderr without throwing into the host', async () => {
+  const f = fixture('opencode-fail');
+  f.run('attach', 'opencode');
+  const fail = join(f.cwd, 'fail-atel');
+  writeFileSync(fail, `#!/bin/sh
+printf 'bad\\033[31m\\ninput' >&2
+exit 23
+`, { mode: 0o700 });
+  const install = await load(join(f.cwd, '.opencode/plugins/atel.ts'));
+  const mock = openCodeFixture();
+  mock.context.location.directory = f.cwd;
+  process.env.ATEL_BIN = fail;
+  let stderr = '';
+  const originalWrite = process.stderr.write;
+  process.stderr.write = chunk => { stderr += String(chunk); return true; };
+  let cleanup;
+  try {
+    cleanup = await install.setup(mock.context);
+    assert.doesNotThrow(() => mock.handlers.session.get('prompt')({
+      sessionID: 'failed-session', prompt: { text: 'SECRET prompt' },
+    }));
+  } finally {
+    if (cleanup) await cleanup();
+    process.stderr.write = originalWrite;
+    delete process.env.ATEL_BIN;
+  }
+  assert.match(stderr, /atel: failed to record message_end/);
+  assert.match(stderr, /status 23/);
+  assert(stderr.includes('bad\\u001b[31m\\u000ainput'));
+  assert(!stderr.includes('SECRET'));
+  assert(!stderr.includes('\x1b'));
+  assert.equal(f.events().length, 0);
+});

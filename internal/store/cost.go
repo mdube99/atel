@@ -30,6 +30,7 @@ func costProjection(scope string) string {
 	text("role", "$.message.role")
 	text("provider", "$.message.provider")
 	text("requested_model", "$.message.model")
+	text("model", "$.message.model")
 	text("upstream_model", "$.message.upstreamModel")
 	text("response_model", "$.message.responseModel")
 	text("tier", "$.message.serviceTier")
@@ -57,7 +58,7 @@ func costProjection(scope string) string {
 		"'usage_type',coalesce(json_type(body,'$.message.usage'),'missing')",
 		"'native_usage_type',coalesce(json_type(body,'$.usage'),'missing')",
 		`'unknown_usage',EXISTS (SELECT 1 FROM json_each(body,'$.message.usage') WHERE key NOT IN ('input','output','cacheRead','cacheWrite','reasoningTokens','totalTokens','contextTokens','premiumRequests','orchestration','server','credits','cttl','cost')
- AND NOT (harness = 'pi' AND (key = 'reasoning' OR (key IN ('imageOutput','cacheWrite1h') AND type = 'integer' AND value = 0))))`,
+ AND NOT ((harness IN ('pi','opencode') AND key = 'reasoning') OR (harness = 'pi' AND key IN ('imageOutput','cacheWrite1h') AND type = 'integer' AND value = 0)))`,
 		`'unknown_native_usage',EXISTS (SELECT 1 FROM json_each(body,'$.usage') WHERE key NOT IN ('input_tokens','cached_input_tokens','output_tokens'))`,
 		"'reported_type',coalesce(json_type(body,'$.message.usage.cost'),'missing')",
 		// Retain only numeric costs and Pi's explicit provider-billing flag.
@@ -83,8 +84,8 @@ func costProjection(scope string) string {
  OR (type NOT IN ('message_start','message_update','turn_end','agent_end') AND (json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
  OR (type IN ('turn_end','agent_end') AND json_type(body,'$.usage') IS NOT NULL)))
  OR (harness = 'codex' AND (type IN ('turn.started','turn.completed','turn.failed','turn.aborted') OR json_type(body,'$.hook_event_name') IS NOT NULL OR json_type(body,'$.usage') IS NOT NULL))
- OR (harness = 'pi' AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant')
- OR (harness NOT IN ('omp','codex','pi') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
+ OR (harness IN ('pi','opencode') AND type = 'message_end' AND json_extract(body,'$.message.role') = 'assistant')
+ OR (harness NOT IN ('omp','codex','pi','opencode') AND (sequence = first_sequence OR json_type(body,'$.usage') IS NOT NULL OR json_type(body,'$.message.usage') IS NOT NULL))
  ORDER BY sequence`
 }
 
@@ -142,11 +143,15 @@ func (o costObservation) record() cost.Record {
 	r := cost.Record{ID: o.ID, SessionID: o.session, Harness: o.harness, SourceSessionID: o.source,
 		AgentID: o.agent, ParentAgentID: o.parent, ObservedAt: o.ReceivedAt, Scope: "request_observation",
 		State: "unresolved", Identity: "observation", Issues: []string{}, Evidence: []model.Evidence{o.Evidence}}
-	if (o.harness == "omp" || o.harness == "pi") && o.Type == "message_end" {
+	if (o.harness == "omp" || o.harness == "pi" || o.harness == "opencode") && o.Type == "message_end" {
 		r.Scope, r.State = "response", "completed"
 		servedModel, reasoning := "upstream_model", "reasoningTokens"
 		if o.harness == "pi" {
 			servedModel, reasoning = "response_model", "reasoning"
+		}
+		if o.harness == "opencode" {
+			// OpenCode reports the served model in message.model without a separate alias.
+			servedModel, reasoning = "model", "reasoning"
 		}
 		r.Provider, r.RequestedModel, r.Model = o.text("provider"), o.text("requested_model"), o.text(servedModel)
 		if r.Provider == "cursor" {
@@ -304,7 +309,7 @@ func (o costObservation) record() cost.Record {
 	if o.harness == "codex" {
 		costIssue(&r, "codex_hook_usage_unsupported")
 	}
-	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" {
+	if o.harness != "omp" && o.harness != "codex" && o.harness != "pi" && o.harness != "opencode" {
 		costIssue(&r, "unsupported_harness")
 	}
 	return r
