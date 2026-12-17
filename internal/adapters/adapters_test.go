@@ -426,3 +426,82 @@ func sameJSON(a, b []byte) bool {
 	var x, y any
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }
+
+func TestOpenCodeAttachAndInspect(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project ' \" $()")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(root, "bin ' \" $()", "atel")
+	path, err := Attach(root, "opencode", executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, ".opencode", "plugins", "atel.ts"); path != want {
+		t.Fatalf("path: got %s want %s", path, want)
+	}
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(first, []byte("// atel-adapter=1\n")) {
+		t.Fatal("missing adapter ownership marker")
+	}
+	if bytes.Contains(first, []byte(`from "@opencode/plugin"`)) || !bytes.Contains(first, []byte("export function recordEventAsync")) {
+		t.Fatal("installed plugin is not standalone")
+	}
+	for _, value := range []string{root, executable} {
+		encoded, _ := json.Marshal(value)
+		if !bytes.Contains(first, encoded) {
+			t.Fatalf("missing escaped routing %s", value)
+		}
+	}
+	if _, err := Attach(root, "opencode", executable); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatal("repeat attach changed plugin")
+	}
+	inspected, err := Inspect(root, "opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspected["configured"] != true || inspected["path"] != path || inspected["trust"] != "not_checked" || inspected["runtime_verified"] != false {
+		t.Fatalf("inspection: %#v", inspected)
+	}
+	for _, content := range [][]byte{nil, []byte("// user plugin\n"), []byte("export default {}")} {
+		unownedRoot := t.TempDir()
+		unownedPath := filepath.Join(unownedRoot, ".opencode", "plugins", "atel.ts")
+		if err := os.MkdirAll(filepath.Dir(unownedPath), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(unownedPath, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Attach(unownedRoot, "opencode", executable); !errors.Is(err, model.ErrConflict) {
+			t.Fatalf("expected ownership conflict, got %v", err)
+		}
+		got, err := os.ReadFile(unownedPath)
+		if err != nil || !bytes.Equal(got, content) {
+			t.Fatal("unowned plugin changed")
+		}
+		report, err := Inspect(unownedRoot, "opencode")
+		if err != nil || report["configured"] != false {
+			t.Fatalf("unowned plugin inspected as configured: %#v, %v", report, err)
+		}
+	}
+	linkedRoot, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(linkedRoot, ".opencode")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Attach(linkedRoot, "opencode", executable); err == nil {
+		t.Fatal("followed project directory symlink")
+	}
+	if _, err := Inspect(linkedRoot, "opencode"); err == nil {
+		t.Fatal("inspected symlinked project configuration")
+	}
+}

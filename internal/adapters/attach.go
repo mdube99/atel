@@ -19,16 +19,21 @@ var ompTemplate []byte
 //go:embed pi.ts
 var piTemplate []byte
 
+//go:embed opencode.ts
+var opencodeTemplate []byte
+
 //go:embed recorder.ts
 var recorderSource []byte
 
 // Installed extensions are standalone, including the global Pi adapter.
 func standalone(template []byte) []byte {
-	return bytes.Replace(template, []byte(`import { recordEvent, terminalDiagnostic } from "./recorder.ts";`), recorderSource, 1)
+	source := bytes.Replace(template, []byte(`import { recordEvent, terminalDiagnostic } from "./recorder.ts";`), recorderSource, 1)
+	return bytes.Replace(source, []byte(`import { recordEventAsync, terminalDiagnostic } from "./recorder.ts";`), recorderSource, 1)
 }
 
 var ompSource = standalone(ompTemplate)
 var piSource = standalone(piTemplate)
+var opencodeSource = standalone(opencodeTemplate)
 
 const hookMarker = ": atel-adapter=1; "
 
@@ -53,12 +58,20 @@ func Attach(root, harness, executable string) (string, error) {
 		return "", fmt.Errorf("%w: executable contains NUL", model.ErrInvalid)
 	}
 	switch harness {
-	case "omp", "pi":
-		dir := "." + harness
-		if err := ensureLocalDir(root, dir, "extensions"); err != nil {
+	case "omp", "pi", "opencode":
+		parts := []string{"." + harness, "extensions"}
+		template := ompSource
+		if harness == "pi" {
+			template = piSource
+		}
+		if harness == "opencode" {
+			parts = []string{".opencode", "plugins"}
+			template = opencodeSource
+		}
+		if err := ensureLocalDir(root, parts...); err != nil {
 			return "", err
 		}
-		path := filepath.Join(root, dir, "extensions", "atel.ts")
+		path := filepath.Join(append([]string{root}, append(parts, "atel.ts")...)...)
 		existing, err := readLocal(path)
 		if err != nil {
 			return "", err
@@ -68,10 +81,6 @@ func Attach(root, harness, executable string) (string, error) {
 		}
 		projectJSON, _ := json.Marshal(root)
 		executableJSON, _ := json.Marshal(executable)
-		template := ompSource
-		if harness == "pi" {
-			template = piSource
-		}
 		source := bytes.Replace(template, []byte(`const attachedProject = ""; // atel-project`), []byte("const attachedProject = "+string(projectJSON)+"; // atel-project"), 1)
 		source = bytes.Replace(source, []byte(`const attachedExecutable = "atel"; // atel-executable`), []byte("const attachedExecutable = "+string(executableJSON)+"; // atel-executable"), 1)
 		if !bytes.Equal(existing, source) {
@@ -182,10 +191,15 @@ func Inspect(root, harness string) (map[string]any, error) {
 	}
 	result := map[string]any{"harness": harness, "configured": false, "trust": "not_checked", "runtime_verified": false}
 	switch harness {
-	case "omp", "pi":
-		dir := "." + harness
-		path := filepath.Join(root, dir, "extensions", "atel.ts")
-		if err := inspectLocalParents(root, dir, "extensions"); err != nil {
+	case "omp", "pi", "opencode":
+		parts := []string{"." + harness, "extensions"}
+		discovery := "project cwd/" + "." + harness + "/extensions; use explicit --extension for descendant launches"
+		if harness == "opencode" {
+			parts = []string{".opencode", "plugins"}
+			discovery = "project cwd/.opencode/plugins; loaded by the OpenCode server for that project"
+		}
+		path := filepath.Join(append([]string{root}, append(parts, "atel.ts")...)...)
+		if err := inspectLocalParents(root, parts...); err != nil {
 			return nil, err
 		}
 		result["path"] = path
@@ -194,7 +208,7 @@ func Inspect(root, harness string) (map[string]any, error) {
 			return nil, err
 		}
 		result["configured"] = bytes.HasPrefix(data, []byte("// atel-adapter=1\n"))
-		result["discovery"] = "project cwd/" + dir + "/extensions; use explicit --extension for descendant launches"
+		result["discovery"] = discovery
 		if harness == "pi" {
 			result["trust_required"] = true
 		}
