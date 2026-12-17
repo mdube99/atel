@@ -257,8 +257,8 @@ distinct from missing output. show reports a known process exit code or unknown.
 ## Writes and authorization
 
 Writes require user authorization to capture, configure, or export evidence:
-- init: creates private SQLite state, adds .atel/ to .gitignore, installs the project skill and configures future capture for Pi, omp and Codex on PATH. Use init --storage-only for database setup alone.
-- attach pi|omp|codex: changes project-local harness config; preserves other hooks.
+- init: creates private SQLite state, adds .atel/ to .gitignore, installs the project skill and configures future capture for Pi, omp, Codex and OpenCode on PATH (with $HOME/.opencode/bin/opencode fallback). Use init --storage-only for database setup alone.
+- attach pi|omp|codex|opencode: changes project-local harness config; preserves other hooks. OpenCode uses .opencode/plugins/atel.ts; atel run does not launch OpenCode.
 - run -- pi|omp|codex ARGS (Pi records user prompts, tool arguments, final results and model usage by default; ATEL_PI_TOOLS=0 keeps metadata only unless ATEL_PI_PROMPTS=1 or ATEL_PI_USAGE=1 overrides it): launches a real agent and records exposed evidence;
   may configure project hooks. Codex hooks must be reviewed and trusted in /hooks.
 - run -- codex exec --json ARGS: captures native JSONL; no new hooks installed.

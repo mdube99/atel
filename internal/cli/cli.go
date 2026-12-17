@@ -183,6 +183,8 @@ func (a *App) open(ctx context.Context, write bool) (*store.Store, error) {
 
 const piCaptureNotice = "Pi records user prompts, tool arguments and results, and model usage by default. These can contain secrets. Set ATEL_PI_TOOLS=0 before starting Pi for metadata only, or ATEL_PI_PROMPTS=0 or ATEL_PI_USAGE=0 to omit those events.\n"
 
+const opencodeCaptureNotice = "OpenCode records user prompts, tool arguments and results, and model usage by default. These can contain secrets. Set ATEL_PI_TOOLS=0 before starting OpenCode for metadata only, or ATEL_PI_PROMPTS=0 or ATEL_PI_USAGE=0 to omit those events.\n"
+
 func (a *App) init(ctx context.Context, args []string) error {
 	f := a.flags("init")
 	storageOnly := f.Bool("storage-only", false, "create only the database")
@@ -242,8 +244,8 @@ func (a *App) attach(ctx context.Context, args []string) error {
 		}
 		return a.print(map[string]string{"harness": "pi", "path": path, "state": "configured", "scope": "user"}, fmt.Sprintf("Configured Pi auto-capture: %s\n", terminalText(path, false))+piCaptureNotice)
 	}
-	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi") {
-		return usage("attach requires pi, omp, or codex")
+	if len(args) != 1 || (args[0] != "omp" && args[0] != "codex" && args[0] != "pi" && args[0] != "opencode") {
+		return usage("attach requires pi, omp, codex, or opencode")
 	}
 	s, err := a.open(ctx, false)
 	if err != nil {
@@ -265,6 +267,9 @@ func (a *App) attach(ctx context.Context, args []string) error {
 	text := fmt.Sprintf("Configured %s: %s\n", args[0], terminalText(path, false))
 	if args[0] == "pi" {
 		text += piCaptureNotice
+	}
+	if args[0] == "opencode" {
+		text += opencodeCaptureNotice
 	}
 	if args[0] == "codex" {
 		text += "In Codex, use /hooks to review and trust atel hooks. Configuration alone does not prove capture.\n"
@@ -495,7 +500,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 		return err
 	}
 	configured := map[string]any{}
-	for _, h := range []string{"omp", "codex", "pi"} {
+	for _, h := range []string{"omp", "codex", "pi", "opencode"} {
 		state, err := adapters.Inspect(p.Root, h)
 		if err != nil {
 			return err
@@ -520,7 +525,7 @@ func (a *App) doctor(ctx context.Context, args []string) error {
 	if len(issues) > 0 {
 		fmt.Fprintf(&b, "Raw-only events: unsupported JSON=%d; duplicate keys=%d (inspect with events)\n", issues["unsupported_json"], issues["duplicate_json_key"])
 	}
-	for _, h := range []string{"omp", "codex", "pi"} {
+	for _, h := range []string{"omp", "codex", "pi", "opencode"} {
 		encoded, _ := json.Marshal(configured[h])
 		fmt.Fprintf(&b, "%s: %s; events in latest 10 sessions=%d\n", h, terminalText(string(encoded), false), observations[h])
 	}

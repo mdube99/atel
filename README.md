@@ -9,7 +9,7 @@ I've been building `atel` into my harness because I wanted to be able to go back
 1. I use agents for security work. I don't want my agents to hack Hugging Face. If they do, I would like to have some level of telemetry on the attack so I can be invited to Black Hat to give a talk on it. 
 2. I often find myself realizing that I should probably just turn whatever action the model took into a deterministic tool. If I closed out the session, all the context was gone and I had no way of telling the model to take the exact same steps and turn the process into a tool.
 
-`atel` records the events `Pi`, `omp`, and `Codex` report and stores them locally in `.atel/events.sqlite` for each project. You can sort of think of this as a project file for telemetry, much like `AGENTS.md` is a project file for instructions.
+`atel` records the events `Pi`, `omp`, `Codex`, and `OpenCode` report and stores them locally in `.atel/events.sqlite` for each project. You can sort of think of this as a project file for telemetry, much like `AGENTS.md` is a project file for instructions.
 
 ## Install
 
@@ -30,7 +30,7 @@ From the project directory, run:
 atel init
 ```
 
-Then start `Pi`, `omp`, or `Codex` from that project. `Pi` must trust the project extension. In `Codex`, trust the project and use `/hooks` to review and trust the hooks. Run `atel sessions` to confirm that recording started, then inspect the output of `atel timeline --session SESSION_ID` for a native event. A configured adapter alone does not prove that it ran.
+Then start `Pi`, `omp`, `Codex`, or `OpenCode` from that project. `Pi` must trust the project extension. In `Codex`, trust the project and use `/hooks` to review and trust the hooks. `OpenCode` loads the project-local plugin from `.opencode/plugins/atel.ts`. Run `atel sessions` to confirm that recording started, then inspect the output of `atel timeline --session SESSION_ID` for a native event. A configured adapter alone does not prove that it ran.
 
 `atel init` adds `.atel/` to `.gitignore`, installs a project skill that reads `atel skill`, and configures recording for supported agents on `PATH`. Re-run it after installing another agent. Use `atel init --storage-only` to create just the database.
 
@@ -40,7 +40,7 @@ Then start `Pi`, `omp`, or `Codex` from that project. `Pi` must trust the projec
 
 Normally I use `AGENTS.md` to tell the agent how I want it to work, and I build deterministic tools for the things I want it to do. I use `atel` to see how it actually uses those tools.
 
-`Pi` and `omp` use extensions. `Codex` uses hooks or the JSONL stream from `atel run -- codex exec --json`. Either way, I can go back and see what arguments the agent passed to a tool and what it got back, without asking the model to keep a log.
+`Pi` and `omp` use extensions, `OpenCode` uses a project-local plugin, and `Codex` uses hooks or the JSONL stream from `atel run -- codex exec --json`. Either way, I can go back and see what arguments the agent passed to a tool and what it got back, without asking the model to keep a log.
 
 ![Local atel architecture: Pi, omp, Codex and custom harnesses supply events to the CLI. Review commands read the project's SQLite database and, for scoped reports, a separate scope manifest.](atel-flow.svg)
 
@@ -129,7 +129,7 @@ In this case (forgive the cursed screenshot) atel actions --search "python3 -c" 
 ###  Harness Agnostic
 I use Pi almost exclusively, but I don't think my project's telemetry should be coupled to my choice of agent harness.
 
-Atel currently supports Pi, omp, and Codex, all through the same query interface.
+Atel currently supports Pi, omp, Codex, and OpenCode, all through the same query interface.
 
 
 <img width="1435" height="115" alt="image" src="https://github.com/user-attachments/assets/d1c93a64-3c1a-4fdd-8768-96f2ff4b0ddc" />
@@ -172,7 +172,7 @@ This will log sensitive information. That is quite literally its job. `Pi` will 
 
 Run `ATEL_PI_PROMPTS=0 pi` to omit user messages, `ATEL_PI_USAGE=0 pi` to omit model usage, or `ATEL_PI_TOOLS=0 pi` for metadata only.
 
-In `Pi`, use `/atel off` to stop recording in the current session. This command and the `ATEL_PI_*` settings do not control `omp` or `Codex`. `omp` records native event bodies, including finalized messages and provider request/response events. `Codex` records the payloads exposed by the selected hooks or JSONL stream.
+In `Pi`, use `/atel off` to stop recording in the current session. This command and the `ATEL_PI_*` settings do not control `omp` or `Codex`. `omp` records native event bodies, including finalized messages and provider request/response events. `Codex` records the payloads exposed by the selected hooks or JSONL stream. `OpenCode` records prompts, tool arguments and results, and model usage by default; `ATEL_PI_*` controls apply there as well. `atel run` does not launch OpenCode yet.
 
 Don't commit your telemetry to git repos or I will find you and give you a firm talking to.
 

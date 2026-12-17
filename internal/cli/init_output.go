@@ -39,7 +39,7 @@ func renderInit(p model.Project, setup adapters.SetupResult, color bool) string 
 	row("Git ignore", ".atel/")
 	row("Agent skill", setup.Skill)
 	if len(setup.Agents) == 0 {
-		fmt.Fprintf(&b, "\n%s No supported agents found on PATH.\n  Install Pi, omp or Codex, then rerun %s.\n\n", style("33", "!"), command("atel init"))
+		fmt.Fprintf(&b, "\n%s No supported agents found.\n  Install Pi, omp, Codex or OpenCode, then rerun %s.\n\n", style("33", "!"), command("atel init"))
 		return b.String()
 	}
 	row("Configured", style("32", strings.Join(setup.Agents, ", ")))

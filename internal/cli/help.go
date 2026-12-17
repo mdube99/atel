@@ -11,7 +11,7 @@ Usage: atel [--project DIR] [--json] COMMAND [OPTIONS]
 
 Commands:
   init [--storage-only]        Set up project recording and the agent guide
-  attach pi|omp|codex          Configure project-local native capture adapters
+  attach pi|omp|codex|opencode Configure project-local native capture adapters
   attach --global pi           Enable ordinary Pi launches in initialized projects
   run -- pi [ARGS...]          Launch Pi with prompts, tool data and model usage (ATEL_PI_TOOLS=0: metadata only)
   run -- omp [ARGS...]         Launch an instrumented interactive/batch session
@@ -66,8 +66,8 @@ No prompts, pager, terminal escapes, or background services.
 `
 
 var commandUsage = map[string]string{
-	"init":     "atel [--project DIR] [--json] init [--storage-only]\nCreate local storage, add .atel/ to .gitignore, install the project skill and configure Pi, omp and Codex found on PATH. Safe to repeat. Recordings can contain secrets. Review Codex hooks with /hooks.\n--storage-only creates the database without changing other files or disabling existing capture.\n",
-	"attach":   "atel [--project DIR] [--json] attach pi|omp|codex\natel [--json] attach --global pi\nWith --global pi, install per-user auto-discovery; no project required. Otherwise merge project-local integration files, preserving unrelated hooks. Codex hooks need /hooks trust.\n" + piCaptureNotice,
+	"init":     "atel [--project DIR] [--json] init [--storage-only]\nCreate local storage, add .atel/ to .gitignore, install the project skill and configure Pi, omp, Codex and OpenCode found on PATH ($HOME/.opencode/bin/opencode fallback). Safe to repeat. Recordings can contain secrets. Review Codex hooks with /hooks.\n--storage-only creates the database without changing other files or disabling existing capture.\n",
+	"attach":   "atel [--project DIR] [--json] attach pi|omp|codex|opencode\natel [--json] attach --global pi\nWith --global pi, install per-user auto-discovery; no project required. Otherwise merge project-local integration files, preserving unrelated hooks. Codex hooks need /hooks trust.\n" + piCaptureNotice,
 	"run":      "atel [--project DIR] run -- pi|omp|codex [ARGS...]\nForward terminal streams and record an execution. Arguments after run --, including --help/-h, belong to the child. Codex exec --json uses native JSONL ingestion; other modes attach native hooks. A stream parse/write/stdout error does not disable subsequent recording; incomplete capture exits 1 after finalization. Child cwd is unchanged. Global --json is not supported here.\n" + piCaptureNotice,
 	"ingest":   "atel [--project DIR] [--json] ingest --harness NAME --session ID [--file PATH|-] [--source-session ID] [--cwd DIR] [--agent ID] [--parent-agent ID] [--source-event ID] [--type TYPE]\nCommit one JSON object. --file defaults to stdin. Session defaults to ATEL_SESSION_ID. Unknown harnesses use the object's type or explicit --type. Receipt means committed.\n",
 	"hook":     "atel [--project DIR] hook codex\nInternal receiver: original native hook JSON on stdin. No stdout, including with global --json. Failures are stderr + nonzero.\n",

@@ -95,5 +95,24 @@ func SetupProject(root, bin string) (SetupResult, error) {
 		}
 		result.Agents = append(result.Agents, name)
 	}
+	if opencodeAvailable() {
+		if _, err := Attach(root, "opencode", bin); err != nil {
+			return result, fmt.Errorf("configure opencode: %w (resolve the conflict and rerun atel init)", err)
+		}
+		result.Agents = append(result.Agents, "opencode")
+	}
 	return result, nil
+}
+
+// OpenCode's installer may keep its binary outside PATH.
+func opencodeAvailable() bool {
+	if _, err := exec.LookPath("opencode"); err == nil {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(home, ".opencode", "bin", "opencode"))
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0
 }
