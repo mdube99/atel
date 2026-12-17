@@ -421,7 +421,8 @@ test('OpenCode plugin records prompts, tools, model usage and idle as Pi-shaped 
   });
   await mock.stream.handled(3);
   mock.stream.push({ type: 'session.idle', created: 2100, data: { sessionID: source } });
-  await mock.stream.handled(4);
+  mock.stream.push({ type: 'session.execution.succeeded', created: 2200, data: { sessionID: source } });
+  await mock.stream.handled(5);
 
   await cleanup();
   assert.equal(mock.stream.signal?.aborted, true);
@@ -430,7 +431,7 @@ test('OpenCode plugin records prompts, tools, model usage and idle as Pi-shaped 
   const events = f.events();
   assert.deepEqual(events.map(e => e.type), [
     'session_start', 'message_end', 'tool_execution_start', 'tool_execution_end',
-    'tool_execution_start', 'tool_execution_end', 'message_end', 'turn_end',
+    'tool_execution_start', 'tool_execution_end', 'message_end', 'turn_end', 'turn_end',
   ]);
   assert.equal(events[0].harness, 'opencode');
   assert.equal(events[0].source_session_id, source);
@@ -460,10 +461,11 @@ test('OpenCode plugin records prompts, tools, model usage and idle as Pi-shaped 
   assert.equal(assistant.stopReason, 'toolUse');
   assert.equal(assistant.timestamp, 2000);
   assert.deepEqual(assistant.usage, {
-    input: 100, output: 20, cacheRead: 10, cacheWrite: 0, reasoning: 4, totalTokens: 130,
+    input: 100, output: 24, cacheRead: 10, cacheWrite: 0, reasoning: 4, totalTokens: 134,
     cost: { total: 0.0012 },
   });
   assert.deepEqual(events[7].payload, { type: 'turn_end' });
+  assert.deepEqual(events[8].payload, { type: 'turn_end', reason: 'succeeded' });
 
   const [action] = JSON.parse(f.run('--json', 'actions', '--command', 'ls -la'));
   assert.equal(action.harness, 'opencode');
@@ -475,7 +477,7 @@ test('OpenCode plugin records prompts, tools, model usage and idle as Pi-shaped 
   const sessionID = events[0].session_id;
   const cost = JSON.parse(f.run('--json', 'cost', '--session', sessionID, '--details'));
   assert.equal(cost.summary.known_tokens.input, '100');
-  assert.equal(cost.summary.known_tokens.output, '20');
+  assert.equal(cost.summary.known_tokens.output, '24');
   assert.equal(cost.summary.known_tokens.cache_read, '10');
   assert.equal(cost.summary.known_tokens.cache_write, '0');
   assert.equal(cost.records[0].usage.reasoning, 4);

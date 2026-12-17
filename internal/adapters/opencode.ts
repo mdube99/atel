@@ -8,13 +8,20 @@ const attachedExecutable = "atel"; // atel-executable
 
 type SessionRecord = { id: string; cwd: string };
 
+// OpenCode 2.5 ends a run with session.execution.*; older builds emit session.idle.
+const turnEnds: Record<string, string> = {
+  "session.idle": "",
+  "session.execution.succeeded": "succeeded",
+  "session.execution.failed": "failed",
+  "session.execution.interrupted": "interrupted",
+};
+
 export default {
   id: "atel",
   async setup(context: any) {
-    const auto = !attachedProject;
-    const project = auto ? "" : process.env.ATEL_PROJECT || attachedProject;
-    const bin = auto ? attachedExecutable : process.env.ATEL_BIN || attachedExecutable;
-    if ((!auto && !isAbsolute(project)) || !isAbsolute(bin)) throw new Error("atel: invalid recorder path");
+    const project = process.env.ATEL_PROJECT || attachedProject;
+    const bin = process.env.ATEL_BIN || attachedExecutable;
+    if (!isAbsolute(project) || !isAbsolute(bin)) throw new Error("atel: invalid recorder path");
     const launchSession = process.env.ATEL_SESSION_ID || "";
     const captureTools = process.env.ATEL_PI_TOOLS !== "0";
     // Preserve the original metadata-only switch unless explicitly overridden.
@@ -118,7 +125,9 @@ export default {
           if (data.tokens && typeof data.tokens === "object") {
             const tokens = data.tokens;
             const input = tokens.input;
-            const output = tokens.output;
+            // OpenCode excludes reasoning from output; atel counts it as a subset of output.
+            const output = typeof tokens.output === "number" && typeof tokens.reasoning === "number"
+              ? tokens.output + tokens.reasoning : tokens.output;
             const cacheRead = tokens.cache?.read;
             const cacheWrite = tokens.cache?.write;
             const reasoning = tokens.reasoning;
@@ -141,9 +150,10 @@ export default {
           });
           return;
         }
-        if (event.type === "session.idle") {
+        const turnEnd = turnEnds[event.type];
+        if (turnEnd !== undefined) {
           if (typeof data.sessionID !== "string") return;
-          record(data.sessionID, { type: "turn_end" });
+          record(data.sessionID, turnEnd ? { type: "turn_end", reason: turnEnd } : { type: "turn_end" });
         }
       } catch (error) {
         report(String(event.type), error);
